@@ -742,7 +742,7 @@ $('#form').addEventListener('submit', function (e) {
   var editando = !!editingId;
   $('#form-msg').textContent = '';
   chamar('Salvando…', 'salvarOcorrencia', r).then(function (res) {
-    setDados(res); toast(editando ? 'Registro atualizado' : 'Registro salvo');
+    apagarRascunho(); setDados(res); toast(editando ? 'Registro atualizado' : 'Registro salvo');
     setTimeout(function () { avisoPontos(r.estudanteIds); }, 2900);
     resetForm(); openDoc(res.salvo, 'hist');
   }).catch(function (err) { $('#form-msg').textContent = err.message; if (!SESS) show('login'); });
@@ -752,7 +752,36 @@ $('#btn-preview').addEventListener('click', function () {
   if (!r.estudanteIds.length || !r.relato) { $('#form-msg').textContent = 'Marque o estudante e escreva o relato para gerar o texto.'; return; }
   openDoc(r, 'novo');
 });
-$('#btn-limpar').addEventListener('click', resetForm);
+$('#btn-limpar').addEventListener('click', function () { apagarRascunho(); resetForm(); });
+
+// ---------- rascunho automático ----------
+// O registro só vira ocorrência oficial (e conta pontos no Comportamento) quando o professor toca em Salvar registro.
+// Até lá, tudo o que ele escreve fica guardado neste aparelho a cada tecla: se o app fechar, a bateria acabar
+// ou a internet cair, o texto volta quando ele abrir o app de novo.
+function chaveRasc() { return 'ocorrencias_rascunho_' + (SESS && SESS.eu ? SESS.eu.usuario : ''); }
+var tRasc = null;
+function guardarRascunho() {
+  clearTimeout(tRasc);
+  tRasc = setTimeout(function () {
+    var r = readForm();
+    if (!r.estudanteIds.length && !r.relato && !r.relator && !r.outras) { lsSet(chaveRasc(), null); return; }
+    r.editando = editingId || ''; r.guardadoEm = Date.now();
+    lsSet(chaveRasc(), JSON.stringify(r));
+    if (!$('#form-msg').textContent || /^Rascunho/.test($('#form-msg').textContent)) $('#form-msg').textContent = 'Rascunho guardado neste aparelho. Toque em Salvar registro quando terminar.';
+  }, 400);
+}
+function apagarRascunho() { clearTimeout(tRasc); lsSet(chaveRasc(), null); }
+function recuperarRascunho() {
+  var r = null; try { r = JSON.parse(lsGet(chaveRasc()) || 'null'); } catch (e) { r = null; }
+  if (!r) return;
+  editingId = r.editando || null; fillForm(r);
+  if (editingId) { $('#form-title').textContent = 'Editando registro'; $('#btn-salvar').textContent = 'Salvar alterações'; }
+  $('#form-msg').textContent = 'Rascunho recuperado. Confira e toque em Salvar registro.';
+  show('novo'); toast('Recuperei o registro que você estava escrevendo');
+}
+['input', 'change'].forEach(function (ev) { $('#form').addEventListener(ev, guardarRascunho); });
+$('#form').addEventListener('click', function () { setTimeout(guardarRascunho, 0); });
+window.addEventListener('pagehide', function () { if (tRasc) { clearTimeout(tRasc); tRasc = null; guardarRascunho(); } });
 
 // ---------- documento ----------
 function openDoc(r, ret) { docRecord = r; docReturn = ret; renderDoc(r); show('doc'); window.scrollTo(0, 0); }
@@ -1023,6 +1052,7 @@ function carregarTudo() {
     var nn = novas().length;
     show(nn && (view === 'login' || view === 'novo') ? 'hist' : (view === 'login' || view === 'doc' ? 'novo' : view));
     if (nn) toast(nn === 1 ? 'Há 1 ocorrência nova' : 'Há ' + nn + ' ocorrências novas');
+    recuperarRascunho();
   }).catch(function (err) {
     if (!SESS) { show('login'); $('#lErro').textContent = err.message; return; }
     $('#conn').hidden = false; $('#conn').className = 'banner warn'; $('#conn').textContent = err.message;
